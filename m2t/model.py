@@ -213,7 +213,7 @@ class FeedForward(nn.Module):
         )
 
     def forward(self, x):
-        x = x + self.feedforward(x)
+        x = self.feedforward(x)
         return x
 
 class EncoderLayer(nn.Module):
@@ -268,21 +268,67 @@ class Im2Latex(nn.Module):
     def __init__(self, vocab_size, d_model=256, n_heads=8, n_enc_layers=2,
                  n_dec_layers=4, d_ff=1024, dropout=0.1, max_len=512):
         super().__init__()
-        raise NotImplementedError("Étape 6")
+        self.d_model = d_model
+        self.cnnencoder = CNNEncoder(d_model)
+        self.pos2d = PositionalEncoding2D(d_model)
+        self.encoder_blocs = nn.ModuleList(EncoderLayer(d_model, n_heads, d_ff, dropout) for _ in range(n_enc_layers))
+        self.decoder_blocs = nn.ModuleList(DecoderLayer(d_model, n_heads, d_ff, dropout) for _ in range(n_dec_layers))
+        self.enc_norm = nn.LayerNorm(d_model)
+        self.dec_norm = nn.LayerNorm(d_model)
+        self.embedding = nn.Embedding(vocab_size, d_model)
+        self.pos1d = PositionalEncoding1D(d_model, max_len)
+        self.dropout = nn.Dropout(dropout)
+        self.out = nn.Linear(d_model, vocab_size, bias=False)
+        self.out.weight = self.embedding.weight
 
     def encode(self, images, widths):
         """images (B, 1, H, W) : encre ≈ 1, papier et padding = 0
         widths (B,) : largeur utile de chaque image en px (le reste est du padding à droite)
         -> memory (B, S, d), memory_pad_mask (B, S)"""
-        raise NotImplementedError("Étape 6")
+        encoded = self.cnnencoder(images)
+        encoded = self.pos2d(encoded)
+        B, _, h, w = encoded.shape
+        encoded = encoded.flatten(2).permute(0, 2, 1)
+
+        usable_column = torch.ceil(widths / 8)
+        usable_column2D = usable_column.unsqueeze(1)
+
+        idx_col = torch.arange(w, device=widths.device)
+        idx_col = idx_col.unsqueeze(0)
+
+        mask = idx_col >= usable_column2D
+        mask = mask.unsqueeze(1)
+        mask = mask.expand(-1, h, -1)
+        mask = mask.flatten(1)
+
+        for block in self.encoder_blocs:
+            encoded = block(encoded, pad_mask=mask)
+
+        encoded_norm = self.enc_norm(encoded)
+
+        return encoded_norm, mask
+
 
     def decode(self, tgt_in, memory, memory_pad_mask):
         """tgt_in (B, T) indices commençant par BOS -> logits (B, T, vocab_size)"""
-        raise NotImplementedError("Étape 6")
+        decoded = self.embedding(tgt_in)
+        decoded = decoded * (self.d_model ** 0.5)
+        decoded = self.pos1d(decoded)
+        decoded = self.dropout(decoded)
+
+        for block in self.decoder_blocs:
+            decoded = block(decoded, memory, memory_pad_mask)
+
+        decoded = self.dec_norm(decoded)
+        decoded = self.out(decoded)
+
+        return decoded
 
     def forward(self, images, widths, tgt_in):
         """-> logits (B, T, vocab_size)"""
-        raise NotImplementedError("Étape 6")
+        x, mask = self.encode(images, widths)
+        x = self.decode(tgt_in, x, mask)
+        return x
 
     @torch.no_grad()
     def greedy_decode(self, images, widths, bos, eos, max_len=200):
