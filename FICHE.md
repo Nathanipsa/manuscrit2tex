@@ -169,7 +169,8 @@ Petites rotations et cisaillement, déformations élastiques, flou, variation de
 - [ ] Unifier tous les jeux dans le même format et la même normalisation LaTeX.
 
 ### Phase 4 : modèles
-- [ ] Coder le modèle maison étape par étape : `docs/architecture.md`, squelette `m2t/`, tests `tests/test_model.py` (Nathan code, Claude relit). Étapes 1 (vocabulaire) et 2 (encodeur CNN) faites le 22/11.
+- [x] Coder le modèle maison étape par étape : `docs/architecture.md`, squelette `m2t/`, tests `tests/test_model.py` (Nathan code, Claude relit). Étapes 1 et 2 le 22/11, 3 le 23/11, 4 et 5 le 26/11, 6 et 7 le 02/12 : les 7 étapes passent, dont le surapprentissage sur 4 exemples.
+- [ ] Boucle d'entraînement sur MathWriting (§11 de `docs/architecture.md`), codée par Nathan.
 - [ ] Benchmarks zero-shot (section 7.3).
 - [ ] Affiner pix2tex sur mes données (avec ou sans pré-entraînement intermédiaire sur MathWriting).
 - [ ] Affiner TrOCR avec un tokenizer étendu aux commandes LaTeX.
