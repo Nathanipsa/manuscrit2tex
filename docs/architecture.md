@@ -207,9 +207,13 @@ l'image »). C'est la seule communication entre les deux moitiés du modèle.
 
 ### `decode(tgt_in, memory, memory_pad_mask)`
 
-1. `Embedding(vocab_size, d)` multiplié par $\sqrt{d}$ : les embeddings sont
-   initialisés petits, et sans ce facteur l'encodage positionnel (d'amplitude 1)
-   noierait le sens du token.
+1. `Embedding(vocab_size, d)` multiplié par $\sqrt{d}$ : sans ce facteur
+   l'encodage positionnel (d'amplitude 1) noierait le sens du token. Ce facteur
+   suppose des embeddings initialisés petits, ce que PyTorch ne fait pas par défaut
+   (N(0, 1) par composante) : il faut les réinitialiser à N(0, 1/d) dans
+   `__init__`. Avec le poids partagé du point 4, l'initialisation par défaut fait
+   prédire au modèle neuf son propre token d'entrée avec une confiance énorme
+   (perte initiale vers 240 au lieu de ln V ≈ 6).
 2. `PositionalEncoding1D`, puis dropout.
 3. `n_dec_layers` × `DecoderLayer`, puis `LayerNorm`.
 4. `Linear(d, vocab_size, bias=False)` dont le poids **est** celui de
