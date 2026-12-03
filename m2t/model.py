@@ -7,6 +7,7 @@ S = h*w longueur de la mémoire, T longueur de la séquence de tokens, d = d_mod
 Convention des masques : True = position de padding, à ignorer.
 """
 import torch
+from networkx.algorithms.flow import maxflow
 from torch import nn
 
 
@@ -333,4 +334,32 @@ class Im2Latex(nn.Module):
     @torch.no_grad()
     def greedy_decode(self, images, widths, bos, eos, max_len=200):
         """Décodage glouton -> liste de B listes d'indices, sans BOS ni EOS."""
-        raise NotImplementedError("Étape 7")
+        memory, mask = self.encode(images, widths)
+        B, S, d = memory.shape
+        start = torch.full((B, 1), bos, device=memory.device)
+        finished = torch.full((B,), False, device=memory.device)
+
+        for _ in range(max_len):
+            decoded = self.decode(start, memory, mask)
+            decoded2D = decoded[:, -1, :]
+            pred = torch.argmax(decoded2D, dim=-1)
+            start = torch.cat((start, pred.unsqueeze(-1)), dim=-1)
+            finished |= (pred == eos)
+            if finished.all():
+                break
+
+        lists = start.tolist()
+        result = []
+        for seq in lists:
+            seq.pop(0)
+            for i, token in enumerate(seq):
+                if token == eos:
+                    result.append(seq[:i])
+                    break
+            else:
+                result.append(seq)
+
+        return result
+
+
+
