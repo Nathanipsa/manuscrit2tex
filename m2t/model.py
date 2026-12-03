@@ -335,14 +335,14 @@ class Im2Latex(nn.Module):
     def greedy_decode(self, images, widths, bos, eos, max_len=200):
         """Décodage glouton -> liste de B listes d'indices, sans BOS ni EOS."""
         memory, mask = self.encode(images, widths)
-        B, S, d = memory.shape
+        B, _, _ = memory.shape
         start = torch.full((B, 1), bos, device=memory.device)
         finished = torch.full((B,), False, device=memory.device)
 
         for _ in range(max_len):
             decoded = self.decode(start, memory, mask)
-            decoded2D = decoded[:, -1, :]
-            pred = torch.argmax(decoded2D, dim=-1)
+            last_digit = decoded[:, -1, :]
+            pred = torch.argmax(last_digit, dim=-1)
             start = torch.cat((start, pred.unsqueeze(-1)), dim=-1)
             finished |= (pred == eos)
             if finished.all():
