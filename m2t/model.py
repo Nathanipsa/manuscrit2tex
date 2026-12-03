@@ -277,6 +277,7 @@ class Im2Latex(nn.Module):
         self.enc_norm = nn.LayerNorm(d_model)
         self.dec_norm = nn.LayerNorm(d_model)
         self.embedding = nn.Embedding(vocab_size, d_model)
+        torch.nn.init.normal_(self.embedding.weight, mean=0, std=d_model ** -0.5)
         self.pos1d = PositionalEncoding1D(d_model, max_len)
         self.dropout = nn.Dropout(dropout)
         self.out = nn.Linear(d_model, vocab_size, bias=False)
