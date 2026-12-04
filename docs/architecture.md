@@ -317,7 +317,9 @@ vraie. Le modèle ne voit jamais deux fois exactement la même image.
 
 ### Les transformations, dans l'ordre d'application
 
-Chacune s'applique avec une probabilité `p` (de l'ordre de 0,5), sauf indication.
+`Augment` décide, pour chacune, si elle s'applique, avec une probabilité de l'ordre
+de 0,5. Les fonctions elles-mêmes appliquent toujours leur transformation, sauf
+`stroke`, qui choisit entre dilater, éroder ou ne rien faire.
 
 | Transformation | Ce qu'elle imite | Outil OpenCV | Amplitude de départ |
 |---|---|---|---|
@@ -333,25 +335,112 @@ qui arrivent en dernier dans la vraie vie aussi.
 
 ### Affine : une seule matrice, vérifiée sur la boîte d'encre
 
-On compose en **une seule** matrice 2×3 autour du centre de l'image :
+Une transformation affine envoie chaque point $(x, y)$ de l'image source sur
+$(x', y')$ par une matrice 2×3 :
 
-$$M = T_{+c} \cdot R(\theta) \cdot \begin{pmatrix} 1 & k \\ 0 & 1 \end{pmatrix} \cdot S(s) \cdot T_{-c}$$
+$$\begin{pmatrix} x' \\ y' \end{pmatrix} = \begin{pmatrix} a & b & t_x \\ c & d & t_y \end{pmatrix} \begin{pmatrix} x \\ y \\ 1 \end{pmatrix}$$
 
-- $S(s)$ avec $s \le 1$ rétrécit légèrement le contenu : c'est ce qui libère la
-  place pour tourner et pencher sans sortir du cadre.
-- La pente $k$ (cisaillement horizontal) déplace chaque rangée de $k \cdot (y - y_c)$ :
-  c'est l'écriture penchée, l'« italique ».
-- Composer en une matrice, c'est **une seule interpolation**. Enchaîner trois
-  `warpAffine` floute trois fois le trait.
+Le « 1 » ajouté (coordonnées **homogènes**) permet d'écrire aussi la translation
+comme un produit de matrices. On travaille donc en 3×3, on multiplie, et on ne
+garde que les deux premières lignes à la fin.
 
-Ensuite, la **vérification** : prends la boîte englobante de l'encre (pixels au-dessus
-de 0,05), transforme ses 4 coins par $M$, et regarde s'ils restent dans le cadre.
-Si non, retire de nouveaux paramètres (5 essais, par exemple), puis renvoie
-l'image intacte. Conséquence voulue : sur une ligne large, les rotations
-acceptées sont automatiquement plus petites. C'est la contrainte 2 qui décide,
-pas une valeur en degrés fixée à l'avance.
+#### 1. Tirer les paramètres
 
-Interpolation `cv2.INTER_LINEAR`, `borderMode=cv2.BORDER_CONSTANT`, `borderValue=0`.
+Avec le `rng` reçu, chacun uniforme dans son intervalle :
+
+- l'échelle $s$ dans `scale` (0,85 à 1) ;
+- l'angle $\theta$ dans $[-\text{max\_deg}, +\text{max\_deg}]$, **converti en radians**
+  (`np.deg2rad`) : `np.cos` et `np.sin` n'acceptent pas les degrés ;
+- la pente $k$ dans $[-\text{max\_slant}, +\text{max\_slant}]$.
+
+#### 2. Construire les cinq matrices 3×3
+
+Le centre est $c = (c_x, c_y) = \left(\frac{W-1}{2}, \frac{H-1}{2}\right)$ : les
+pixels vont de 0 à $W-1$.
+
+$$T_{-c} = \begin{pmatrix} 1 & 0 & -c_x \\ 0 & 1 & -c_y \\ 0 & 0 & 1 \end{pmatrix} \quad
+S = \begin{pmatrix} s & 0 & 0 \\ 0 & s & 0 \\ 0 & 0 & 1 \end{pmatrix} \quad
+K = \begin{pmatrix} 1 & k & 0 \\ 0 & 1 & 0 \\ 0 & 0 & 1 \end{pmatrix}$$
+
+$$R = \begin{pmatrix} \cos\theta & -\sin\theta & 0 \\ \sin\theta & \cos\theta & 0 \\ 0 & 0 & 1 \end{pmatrix} \quad
+T_{+c} = \begin{pmatrix} 1 & 0 & c_x \\ 0 & 1 & c_y \\ 0 & 0 & 1 \end{pmatrix}$$
+
+- $T_{-c}$ amène le centre de l'image à l'origine. Sans ça, la rotation et la
+  mise à l'échelle se feraient autour du coin en haut à gauche, et la ligne
+  partirait d'un côté.
+- $S$ rétrécit le contenu vers le centre : c'est ce qui **libère la place** pour
+  tourner et pencher sans sortir du cadre.
+- $K$ est un cisaillement horizontal : $x' = x + k\,y$, et comme $y$ est mesuré
+  depuis le centre, le haut de la ligne glisse d'un côté et le bas de l'autre.
+  C'est l'écriture penchée, l'« italique ».
+- $R$ tourne la ligne : c'est une ligne d'écriture qui monte ou qui descend.
+- $T_{+c}$ remet le centre à sa place.
+
+#### 3. Les composer
+
+$$M_3 = T_{+c} \cdot R \cdot K \cdot S \cdot T_{-c} \qquad M = M_3[:2]$$
+
+Le produit **se lit de droite à gauche** : la matrice la plus à droite agit en
+premier sur le point. En numpy, l'opérateur `@` fait le produit matriciel ;
+OpenCV attend ensuite une matrice 2×3 en `float32`.
+
+Pourquoi une seule matrice plutôt que trois `warpAffine` à la suite : chaque
+`warpAffine` interpole, donc floute un peu le trait. Composer d'abord, c'est
+interpoler **une seule fois**.
+
+Contrôle facile : avec $s = 1$, $\theta = 0$ et $k = 0$, tu dois retrouver
+exactement la matrice identité (2×3).
+
+#### 4. Vérifier que l'encre reste dans le cadre
+
+1. Trouve les coordonnées des pixels d'encre, ceux au-dessus de 0,05
+   (`np.nonzero` donne les indices des cases non nulles d'un tableau). Si l'image
+   n'a **aucune** encre (une ligne vide), le minimum d'un tableau vide plante :
+   renvoie tout de suite une copie de l'image.
+2. Boîte englobante : $x_0 = \min x$, $x_1 = \max x$, idem en $y$. Ses 4 coins,
+   en homogène : une matrice `(3, 4)` dont les colonnes sont
+   $(x_0, y_0, 1)$, $(x_1, y_0, 1)$, $(x_0, y_1, 1)$, $(x_1, y_1, 1)$.
+3. Le produit de $M$ par cette matrice donne les 4 coins transformés, en une
+   seule opération (forme `(2, 4)`).
+4. Accepte si tous vérifient $1 \le x' \le W-2$ et $1 \le y' \le H-2$. On garde
+   **1 px de marge** pour que l'interpolation ne déborde pas sur la rangée du bord.
+
+Une transformation affine envoie un rectangle sur un parallélogramme et garde
+l'intérieur à l'intérieur : si les 4 coins de la boîte restent dans le cadre,
+toute l'encre y reste.
+
+Si le tirage est refusé, retire $s$, $\theta$, $k$ (jusqu'à `tries` fois) ; après le
+dernier échec, renvoie une copie de l'image intacte.
+
+**Exemple chiffré**, pour voir pourquoi la largeur décide. Ligne de
+$W = 1000$, $H = 96$, coin d'encre en $(4, 4)$, donc à $(-495{,}5 ;\ -43{,}5)$ du
+centre. Avec $s = 0{,}9$ : $(-446 ;\ -39{,}2)$.
+- $\theta = 3°$ : $y' = \sin\theta \cdot x + \cos\theta \cdot y = -23{,}3 - 39{,}1 = -62{,}4$
+  par rapport au centre, soit $y' = 47{,}5 - 62{,}4 = -14{,}9$ : **hors du cadre**, refusé.
+- $\theta = 0{,}3°$ : $y' = 47{,}5 - 41{,}4 = 6{,}1$ : accepté.
+
+Sur une ligne de 200 px, les 3° passent. Personne n'a fixé de limite par
+largeur : c'est la vérification qui la fait apparaître.
+
+#### 5. Appliquer
+
+`cv2.warpAffine`, avec une interpolation bilinéaire et un bord constant à 0
+(voir les options d'interpolation et de bord dans la doc d'OpenCV).
+
+Deux pièges :
+- la taille de sortie s'écrit **`(largeur, hauteur)`**, à l'envers de
+  `img.shape`, qui vaut `(H, W)`. Sur une image carrée, l'erreur passe inaperçue ;
+- `warpAffine` attend la matrice **source → destination**, celle qu'on vient de
+  construire (sans le drapeau `WARP_INVERSE_MAP`). C'est la même que celle qui a
+  servi à vérifier les coins : la vérification et l'application sont cohérentes.
+
+#### 6. Et la probabilité ?
+
+`affine` **applique toujours** une transformation quand on l'appelle : c'est
+`Augment` qui décide s'il l'appelle, par un tirage au hasard comparé à sa
+probabilité. Les tests appellent `affine` directement et comptent qu'elle fasse
+quelque chose. Le `rng` est un `np.random.Generator`, un objet et pas un nombre :
+c'est à lui qu'on demande les tirages (regarde ses méthodes dans la doc de numpy).
 
 ### Élastique : un champ de déplacement lisse
 
@@ -361,8 +450,9 @@ Interpolation `cv2.INTER_LINEAR`, `borderMode=cv2.BORDER_CONSTANT`, `borderValue
 3. **Remets à l'échelle après le lissage** : le flou écrase l'amplitude (le
    maximum tombe très en dessous de 1). Divise par le maximum de `|dx|, |dy|`,
    puis multiplie par l'amplitude voulue (2 px).
-4. `cv2.remap(img, map_x, map_y, ...)` avec `map_x = x + dx`, `map_y = y + dy`
-   (grilles de `np.meshgrid`, en `float32`).
+4. `cv2.remap` prend, pour chaque pixel de sortie, les coordonnées où aller lire
+   dans la source : la grille des positions (`np.meshgrid`) plus le déplacement,
+   en `float32`.
 
 Avec 2 px d'amplitude et 4 px de marge, l'encre ne sort pas du cadre.
 
@@ -378,10 +468,14 @@ avant et après ; si plus de 40 % ont disparu, garde l'image d'avant.
 
 ### Flou et JPEG
 
-- Flou : `cv2.GaussianBlur(img, (0, 0), sigma)`, la taille du noyau se déduit de σ.
-- JPEG : passe en `uint8` (`round(img * 255)`), encode avec
-  `[cv2.IMWRITE_JPEG_QUALITY, q]`, décode, repasse en `float32 / 255`. Termine
-  par `np.clip(img, 0, 1)` : l'interpolation et les artefacts sortent un peu de [0, 1].
+- Flou : `cv2.GaussianBlur`. Si tu lui donnes une taille de noyau nulle, il la
+  déduit de σ.
+- JPEG : il travaille sur des entiers 0 à 255. Passe en `uint8`, encode en
+  mémoire avec `cv2.imencode` (la qualité est une option d'écriture), décode avec
+  `cv2.imdecode`, puis reviens en `float32` dans [0, 1]. Pense au type de sortie :
+  une division renvoie du `float64`.
+- Après l'interpolation et les artefacts, les valeurs sortent un peu de [0, 1] :
+  ramène-les dans l'intervalle à la fin.
 
 ### Ce qu'on ne fait pas (encore) : éclairage, ombres, texture du papier
 
@@ -413,8 +507,14 @@ def jpeg(img, rng, quality=(40, 90)): ...
 
 class Augment:
     """Compose les transformations ci-dessus, chacune avec sa probabilité."""
+    def __init__(self, p_affine=0.5, p_elastic=0.5, p_blur=0.5, p_jpeg=0.5): ...
     def __call__(self, img, rng): ...   # (H, W) float32 -> (H, W) float32
 ```
+
+Toutes renvoient une **nouvelle** image `float32` de même forme et ne modifient
+jamais celle qu'elles reçoivent. `stroke` fait un seul tirage pour choisir entre
+trois issues : dilater avec la probabilité `p_dilate`, éroder avec `p_erode`, rien
+sinon.
 
 Branchement : `LineDataset(..., augment=None)`. Si `augment` est donné, on
 l'applique dans `__getitem__` entre l'inversion et `torch.from_numpy`. Dans

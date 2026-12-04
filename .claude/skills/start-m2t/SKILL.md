@@ -126,6 +126,11 @@ Termine par une question ouverte sur ce qu'il veut faire.
 mentionne. Pointer `fichier:ligne`, expliquer pourquoi, donner une piste. Les fichiers non
 Python (`FICHE.md`, `docs/`, `requirements*.txt`) sont autorisés.
 
+**Pas de code-réponse, même dans le texte.** Dans les docs comme dans le chat : formules,
+pièges, noms de fonctions de la bibliothèque, exemples **analogues**, jamais la ligne qui
+répond à l'exercice. Les signatures d'interface et les tests restent permis. Exception :
+Nathan demande explicitement la bonne version d'un code qu'il a écrit.
+
 **Règle du jeu du modèle.** Pas de `nn.MultiheadAttention`, `nn.Transformer*` ni
 `F.scaled_dot_product_attention` dans son code (le test de l'étape 4 s'en sert seulement
 comme référence).
