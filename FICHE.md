@@ -170,7 +170,7 @@ Petites rotations et cisaillement, déformations élastiques, flou, variation de
 
 ### Phase 4 : modèles
 - [x] Coder le modèle maison étape par étape : `docs/architecture.md`, squelette `m2t/`, tests `tests/test_model.py` (Nathan code, Claude relit). Étapes 1 et 2 le 22/11, 3 le 23/11, 4 et 5 le 26/11, 6 et 7 le 02/12 : les 7 étapes passent, dont le surapprentissage sur 4 exemples.
-- [ ] Boucle d'entraînement sur MathWriting (§11 de `docs/architecture.md`), codée par Nathan.
+- [ ] Boucle d'entraînement sur MathWriting (§11 de `docs/architecture.md`), codée par Nathan dans `m2t/train.py`, en 5 étapes : A surapprendre un batch, B époques sur tout le jeu, C validation (perte, CER, ExpRate), D warmup + cosinus, bf16, clipping, label smoothing, E checkpoints. A et B faites le 03/12, C en cours.
 - [ ] Benchmarks zero-shot (section 7.3).
 - [ ] Affiner pix2tex sur mes données (avec ou sans pré-entraînement intermédiaire sur MathWriting).
 - [ ] Affiner TrOCR avec un tokenizer étendu aux commandes LaTeX.
