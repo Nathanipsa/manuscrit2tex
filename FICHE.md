@@ -127,6 +127,7 @@ Petites rotations et cisaillement, déformations élastiques, flou, variation de
 - [x] Environnement : `venv` → `cours ipsa/ciri/env` (torch 2.12+cu130). Env pix2tex séparé : à créer.
 - [x] `cuda.is_available()` True, `is_bf16_supported()` True, RTX 3080.
 - [x] `pdflatex`, `latexmk` et `node` présents.
+- [x] Portable (27/11) : `venv/` local en CPU via `requirements-cpu.txt`, pour coder et lancer les tests seulement.
 
 ### 7.2 Débit et mémoire
 - [ ] Pour pix2tex et TrOCR-base : **taille de batch maximale** avant OOM, en fp32, fp16 et bf16, pour des hauteurs de ligne de 64, 96 et 128 px.
