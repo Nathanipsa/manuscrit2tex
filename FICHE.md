@@ -91,6 +91,8 @@ $$p(y\mid x)=\prod_{t=1}^{T} p(y_t \mid y_{<t}, x)$$
 
 Petites rotations et cisaillement, déformations élastiques, flou, variation de l'épaisseur du trait (érosion/dilatation), texture de papier, bruit JPEG, ombres et gradients d'éclairage (pour les photos).
 
+La version retenue pour le pré-entraînement (affine, élastique, épaisseur, flou, JPEG) et ses contraintes sont dans `docs/architecture.md` §12.
+
 ---
 
 ## 4. Stratégie d'entraînement
@@ -172,6 +174,11 @@ Petites rotations et cisaillement, déformations élastiques, flou, variation de
 ### Phase 4 : modèles
 - [x] Coder le modèle maison étape par étape : `docs/architecture.md`, squelette `m2t/`, tests `tests/test_model.py` (Nathan code, Claude relit). Étapes 1 et 2 le 22/11, 3 le 23/11, 4 et 5 le 26/11, 6 et 7 le 02/12 : les 7 étapes passent, dont le surapprentissage sur 4 exemples.
 - [ ] Boucle d'entraînement sur MathWriting (§11 de `docs/architecture.md`), codée par Nathan dans `m2t/train.py`, en 5 étapes : A surapprendre un batch, B époques sur tout le jeu, C validation (perte, CER, ExpRate), D warmup + cosinus, bf16, clipping, label smoothing, E checkpoints. A et B faites le 03/12, C en cours.
+  - État de C au 04/12 au soir (sur le fixe, **pas encore commité ni essayé**) : `evaluate(loader, model, vocab, criterion)` sous `@torch.no_grad()` rend ExpRate, perte de validation et TER (distance d'édition sur les tokens décodés par `vocab.decode`, divisée par la somme des longueurs de référence). `edit_distance` est juste (8 cas vérifiés : kitten/sitting = 3, rat/art = 2, listes de tokens…). L'affichage aléatoire des paires a été retiré.
+  - **Point de relecture ouvert** : `MAX_STEP_VAL = 30` avec `shuffle=False` ne mesure que les lignes les plus étroites, car le `WidthBucketSampler` trie alors tout le jeu par largeur (`m2t/data.py:134-137`). Mesuré : 30 batchs sur 238 = 4 312 lignes de `valid`, toutes ≤ 168 px, alors que la médiane est à 245 px et le maximum à 849 px. Pistes : valider sur les 238 batchs, ou sur un sous-ensemble tiré une fois avec une graine fixe.
+  - Puis : afficher les 2 ou 3 premières paires prédiction / référence du premier batch (les mêmes à chaque époque), essai court (`venv/bin/python -m m2t.train 2>&1 | tee train_<date>.log`), noter les chiffres au §9, commit de l'étape C. Détail non bloquant : la perte de validation moyenne les batchs à poids égal alors qu'ils n'ont pas le même nombre de tokens.
+  - Bridages restés des essais : `MAX_STEP = 300`, `NUM_EPOCH = 1`, à lever pour le vrai run.
+- [ ] Augmentations `m2t/augment.py` (spécification §12 de `docs/architecture.md`, tests `tests/test_augment.py`, écrits sur le portable le 04/12). Nathan a commencé `affine` le 04/12 ; les autres transformations et `Augment` sont des squelettes.
 - [ ] Benchmarks zero-shot (section 7.3).
 - [ ] Affiner pix2tex sur mes données (avec ou sans pré-entraînement intermédiaire sur MathWriting).
 - [ ] Affiner TrOCR avec un tokenizer étendu aux commandes LaTeX.
@@ -189,13 +196,18 @@ Petites rotations et cisaillement, déformations élastiques, flou, variation de
 
 | Date | Expérience | Modèle | Données | CER | ExpRate | Compil. % | Notes |
 |---|---|---|---|---|---|---|---|
-| | | | | | | | |
+| 03/12 | Essai boucle, étape C, 300 batchs | Im2Latex maison, AdamW 3e-4 | MathWriting train + synthetic | | 0 | | perte train moyenne 2,92, val 2,06 (dropout coupé en éval, normal) |
+| 03/12 | Surapprentissage d'un batch (étape A) | Im2Latex maison | 12 lignes | | 9 à 12/12 en 300 steps selon la graine, 11-12/12 en 600 | | |
 
 **Benchmarks matériels**
 
 | Modèle | Hauteur ligne | Précision | Batch max | Échantillons/s (train) | ms/ligne (inférence) |
 |---|---|---|---|---|---|
 | | | | | | |
+
+**Chiffres du chargement (03/12, fixe)** : train + synthetic = 580 742 lignes gardées, 45 136 de plus de 1024 px écartées, 17 s de chargement, largeur moyenne 358 px. Batchs par époque : 26 242 (budget 8192 px), 12 958 (16384), 6 516 (32768). VRAM vue à 11,3 Go en fp32 à 16384, mais c'est la mémoire **réservée** : mesurer `max_memory_allocated` après l'étape D (bf16), et le débit au même moment.
+
+**Init de l'embedding (03/12)** : perte initiale de 240 au lieu de ln 321 ≈ 5,8, car `nn.Embedding` part en N(0, 1) et, avec le poids partagé en sortie, le modèle neuf prédit son token d'entrée (logit ≈ |e|² ≈ 256). Corrigé par une init à `std = d_model ** -0.5` (perte initiale ≈ 10,7), documenté dans `docs/architecture.md` (decode, point 1).
 
 ---
 

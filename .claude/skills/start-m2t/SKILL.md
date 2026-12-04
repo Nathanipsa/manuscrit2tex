@@ -16,7 +16,11 @@ les 7 étapes de `docs/architecture.md` passent leurs tests depuis le 02/12. On 
 **phase 4 de la FICHE** : la boucle d'entraînement sur MathWriting dans `m2t/train.py`, en
 5 sous-étapes (A surapprendre un batch, B époques sur tout le jeu, C validation perte/CER/
 ExpRate, D warmup + cosinus, bf16, clipping, label smoothing, E checkpoints). A et B sont
-faites (03/12), C est en cours. L'affinage sur son écriture (lot01, lot02) est prévu en
+faites (03/12), C est presque finie (TER branché ; reste le biais du sous-ensemble de validation, voir FICHE §8). En parallèle,
+les augmentations `m2t/augment.py` (§12 de `docs/architecture.md`) : spécification et
+tests écrits le 04/12, Nathan a commencé `affine`. **Partage des postes** : les
+augmentations avancent sur le portable (à l'école), le modèle et l'entraînement sur le
+fixe (GPU) ; orienter l'ordre du jour selon le poste détecté. L'affinage sur son écriture (lot01, lot02) est prévu en
 janvier. Si ce paragraphe ne correspond plus à `FICHE.md`, c'est la FICHE qui a raison :
 corrige ce paragraphe.
 
@@ -32,9 +36,12 @@ corrige ce paragraphe.
   (questions ouvertes et décisions).
 - `docs/architecture.md` §10 (pièges classiques) et §11 (la suite) ; le reste à la demande.
 
-**Mémoires** (`~/.claude/projects/-home-nathan/memory/`) :
-- `projet-manuscrit-latex.md` : historique et frictions déjà tranchées
-- `feedback-manuscrit2tex-nathan-code.md` : **ne jamais toucher aux `.py`**
+**Mémoires** (`~/.claude/projects/-home-nathan/memory/`). Elles sont **propres à chaque
+poste** et ne portent pas les mêmes noms : lire celles qui existent, sauter les autres.
+Seul le dépôt (`FICHE.md`, `docs/`, ce skill) est commun aux deux postes.
+- portable : `projet-manuscrit-latex.md` (historique, frictions tranchées),
+  `feedback-manuscrit2tex-nathan-code.md` (**ne jamais toucher aux `.py`**)
+- fixe : `project-manuscrit2tex.md` (historique, environnements)
 - `feedback-construire-soi-meme.md` : pas de poids pré-entraînés par défaut
 - `feedback-lancer-les-runs.md` : les calculs longs, c'est Nathan qui les lance
 - `feedback-style-commentaires.md`
@@ -145,9 +152,14 @@ attribut, et un script avec `num_workers > 0` a son `if __name__ == "__main__"`.
 **Données.** Split par page ou par séance, jamais par ligne. Le jeu de test figé (~5
 pages) ne se touche plus une fois constitué.
 
-**FICHE à jour.** En fin de session, cocher les cases avec la date et remplir le journal
-§9 ; mettre à jour `projet-manuscrit-latex.md` si elle a vieilli. Corriger le paragraphe
-de phase de ce skill si la phase a changé.
+**FICHE à jour.** C'est la seule mémoire partagée entre le fixe et le portable : ce qui
+doit survivre à un changement de poste (état d'un fichier en cours, points de relecture
+ouverts, chiffres mesurés) va dans `FICHE.md` ou `docs/`, pas dans les mémoires locales.
+En fin de session, cocher les cases avec la date et remplir le journal §9 ; rappeler à
+Nathan de commiter (ou au moins pousser un état de travail) avant de changer de poste,
+sinon l'autre poste lit l'ancienne version (cas d'`evaluate()` le 04/12). Mettre à jour la
+mémoire projet du poste si elle a vieilli, et le paragraphe de phase de ce skill si la
+phase a changé.
 
 **Style.** Commencer chaque réponse par `**Nathan,**` en gras. Pas de tirets cadratins.
 Commentaires de code courts (une ligne, le quoi et le pourquoi immédiat). Aller à la cause
