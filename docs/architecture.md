@@ -283,3 +283,158 @@ un bug : décalage BOS/EOS, masque inversé, oubli de `model.eval()`, etc.
 3. **Benchmarks du §7.2 de la fiche** : batch maximal et débit selon la hauteur
    64/96/128.
 4. **Affinage sur ton écriture** en janvier, avec les lots 01 et 02.
+
+## 12. Étape suivante : les augmentations (`m2t/augment.py`)
+
+En janvier, l'affinage se fera sur quelques dizaines de pages de ton écriture.
+Sans augmentations, le modèle apprendra ces pages par cœur au lieu d'apprendre
+ton écriture. Elles servent aussi dès le pré-entraînement : MathWriting est un
+rendu propre de tracés au stylet, avec une épaisseur de trait régulière, alors
+qu'un scan a un trait irrégulier, du flou et de la compression.
+
+Le principe : à chaque lecture d'un exemple d'entraînement, on lui applique des
+déformations **tirées au hasard**, assez petites pour que la cible LaTeX reste
+vraie. Le modèle ne voit jamais deux fois exactement la même image.
+
+### Les contraintes, avant tout le reste
+
+1. **Même forme en sortie qu'en entrée : `(H, W)` inchangés.** Le
+   `WidthBucketSampler` construit ses batchs avec les largeurs **de l'index**,
+   pas celles des images lues. Une augmentation qui élargit l'image fausse le
+   budget de pixels du batch, et une ligne peut dépasser `max_width`.
+2. **Aucune encre perdue.** Si un bout de symbole sort du cadre, la cible ne
+   correspond plus à l'image : c'est apprendre au modèle à inventer. Or
+   `rasterize_mathwriting.py` ne laisse que `MARGIN = 4` px de papier autour de
+   l'encre. Une rotation de 3° sur une ligne de 1000 px déplace les bouts de
+   26 px en hauteur : elle sort du cadre.
+3. **Convention encre = 1, papier = 0, sur des `float32` dans [0, 1].** On
+   augmente **après** l'inversion faite dans `LineDataset.__getitem__`. Tout ce
+   qui entre par les bords doit valoir 0 (`borderValue=0`), comme le padding de
+   `collate`. Une image toute noire (que du papier) doit le rester après
+   n'importe quelle augmentation.
+4. **Entraînement seulement.** Jamais sur `valid` ni sur le jeu de test figé :
+   on veut mesurer le modèle sur de vraies images, pas sur nos déformations.
+
+### Les transformations, dans l'ordre d'application
+
+Chacune s'applique avec une probabilité `p` (de l'ordre de 0,5), sauf indication.
+
+| Transformation | Ce qu'elle imite | Outil OpenCV | Amplitude de départ |
+|---|---|---|---|
+| affine (rétrécir, tourner, pencher) | ligne pas droite, écriture penchée, taille variable | `cv2.warpAffine` | échelle 0,85 à 1 ; rotation ±3° ; pente ±0,25 |
+| élastique | irrégularité de la main | `cv2.remap` | 2 px, champ lissé à σ = 6 px |
+| épaisseur du trait | stylo fin ou épais | `cv2.dilate` / `cv2.erode`, noyau 2×2 | dilatation p = 0,3, érosion p = 0,3 |
+| flou | mise au point, scan | `cv2.GaussianBlur` | σ de 0,3 à 1 |
+| compression JPEG | appli scanner du téléphone | `cv2.imencode` / `cv2.imdecode` | qualité 40 à 90 |
+
+**L'ordre compte.** Géométrie d'abord (elle déplace le trait), puis épaisseur
+(elle agit sur le trait déplacé), puis les dégradations de capteur (flou, JPEG),
+qui arrivent en dernier dans la vraie vie aussi.
+
+### Affine : une seule matrice, vérifiée sur la boîte d'encre
+
+On compose en **une seule** matrice 2×3 autour du centre de l'image :
+
+$$M = T_{+c} \cdot R(\theta) \cdot \begin{pmatrix} 1 & k \\ 0 & 1 \end{pmatrix} \cdot S(s) \cdot T_{-c}$$
+
+- $S(s)$ avec $s \le 1$ rétrécit légèrement le contenu : c'est ce qui libère la
+  place pour tourner et pencher sans sortir du cadre.
+- La pente $k$ (cisaillement horizontal) déplace chaque rangée de $k \cdot (y - y_c)$ :
+  c'est l'écriture penchée, l'« italique ».
+- Composer en une matrice, c'est **une seule interpolation**. Enchaîner trois
+  `warpAffine` floute trois fois le trait.
+
+Ensuite, la **vérification** : prends la boîte englobante de l'encre (pixels au-dessus
+de 0,05), transforme ses 4 coins par $M$, et regarde s'ils restent dans le cadre.
+Si non, retire de nouveaux paramètres (5 essais, par exemple), puis renvoie
+l'image intacte. Conséquence voulue : sur une ligne large, les rotations
+acceptées sont automatiquement plus petites. C'est la contrainte 2 qui décide,
+pas une valeur en degrés fixée à l'avance.
+
+Interpolation `cv2.INTER_LINEAR`, `borderMode=cv2.BORDER_CONSTANT`, `borderValue=0`.
+
+### Élastique : un champ de déplacement lisse
+
+1. Tire deux champs `dx`, `dy` de forme `(H, W)`, uniformes dans [-1, 1].
+2. Lisse-les avec `cv2.GaussianBlur` (σ = 6 px). Sans lissage, chaque pixel part
+   dans une direction différente : c'est du bruit, pas une déformation du trait.
+3. **Remets à l'échelle après le lissage** : le flou écrase l'amplitude (le
+   maximum tombe très en dessous de 1). Divise par le maximum de `|dx|, |dy|`,
+   puis multiplie par l'amplitude voulue (2 px).
+4. `cv2.remap(img, map_x, map_y, ...)` avec `map_x = x + dx`, `map_y = y + dy`
+   (grilles de `np.meshgrid`, en `float32`).
+
+Avec 2 px d'amplitude et 4 px de marge, l'encre ne sort pas du cadre.
+
+### Épaisseur du trait
+
+Avec encre = 1, `cv2.dilate` **épaissit** le trait et `cv2.erode` l'**amincit**
+(c'est l'inverse sur une image papier = 255 : attention si tu changes l'ordre).
+Le trait de MathWriting fait de 1 à 4 px de large : un noyau 3×3 ajoute 2 px,
+ce qui double un trait fin. Reste sur 2×2.
+
+Piège : l'érosion peut **effacer** un trait de 1 px. Mesure la somme d'encre
+avant et après ; si plus de 40 % ont disparu, garde l'image d'avant.
+
+### Flou et JPEG
+
+- Flou : `cv2.GaussianBlur(img, (0, 0), sigma)`, la taille du noyau se déduit de σ.
+- JPEG : passe en `uint8` (`round(img * 255)`), encode avec
+  `[cv2.IMWRITE_JPEG_QUALITY, q]`, décode, repasse en `float32 / 255`. Termine
+  par `np.clip(img, 0, 1)` : l'interpolation et les artefacts sortent un peu de [0, 1].
+
+### Ce qu'on ne fait pas (encore) : éclairage, ombres, texture du papier
+
+Ces effets rendent le **papier** non nul. Or le padding de `collate` vaut 0 :
+le modèle verrait une frontière nette entre le papier gris et le padding. La
+bonne réponse dépend de ce que fera le prétraitement des vrais scans
+(`crop_scans.py` sort pour l'instant des niveaux de gris bruts, papier = 255).
+Si on normalise les lignes réelles (papier ramené à 0 par un étirement de
+contraste ou une binarisation douce), ces augmentations deviennent inutiles. À
+trancher quand on aura les premiers scans, en janvier.
+
+### Le hasard dans les workers du DataLoader
+
+N'utilise **pas** le générateur global de numpy (`np.random.rand`). Selon la
+façon dont les workers démarrent, ils peuvent hériter du même état et produire
+**les mêmes augmentations** en parallèle, sans aucune erreur visible. Chaque
+fonction reçoit un `rng` (`np.random.Generator`) en argument. Dans le Dataset,
+crée-le **paresseusement**, au premier appel dans le worker, à partir de
+`torch.initial_seed()`. PyTorch donne une graine différente à chaque worker.
+
+### Interface proposée
+
+```python
+def affine(img, rng, scale=(0.85, 1.0), max_deg=3.0, max_slant=0.25, tries=5): ...
+def elastic(img, rng, alpha=2.0, sigma=6.0): ...
+def stroke(img, rng, p_dilate=0.3, p_erode=0.3, max_loss=0.4): ...
+def blur(img, rng, sigma=(0.3, 1.0)): ...
+def jpeg(img, rng, quality=(40, 90)): ...
+
+class Augment:
+    """Compose les transformations ci-dessus, chacune avec sa probabilité."""
+    def __call__(self, img, rng): ...   # (H, W) float32 -> (H, W) float32
+```
+
+Branchement : `LineDataset(..., augment=None)`. Si `augment` est donné, on
+l'applique dans `__getitem__` entre l'inversion et `torch.from_numpy`. Dans
+`train.py`, seul le Dataset d'entraînement le reçoit.
+
+### Ce que les tests vérifieront
+
+- Pour chaque transformation et pour `Augment` : même forme, `float32`, valeurs
+  dans [0, 1], sur des largeurs de 64 à 1024 px.
+- Une image toute à 0 reste toute à 0.
+- Amplitude nulle (`scale=(1, 1)`, `max_deg=0`, `max_slant=0`, `alpha=0`) :
+  l'image ressort identique.
+- Aucune encre perdue : sur une image dont l'encre respecte la marge de 4 px,
+  les rangées et colonnes du bord restent à 0 après `affine` et `elastic`,
+  y compris pour une ligne de 1024 px.
+- `dilate` augmente la somme d'encre, `erode` la diminue, et un trait de 1 px
+  n'est jamais effacé.
+- Même graine → même sortie ; deux graines → deux sorties différentes.
+
+Et une vérification à l'œil, indispensable : `python -m m2t.augment` enregistre
+une planche de 8 variantes d'une même ligne (une ligne de MathWriting sur le
+fixe, un texte tracé avec `cv2.putText` sur le portable). Si tu ne peux plus
+lire la formule sur une variante, les amplitudes sont trop fortes.
