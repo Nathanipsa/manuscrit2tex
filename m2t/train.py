@@ -1,3 +1,7 @@
+from datetime import datetime
+from pathlib import Path
+import math
+
 import torch
 from torch.utils.data import DataLoader
 
@@ -5,6 +9,16 @@ from m2t.data import LineDataset, WidthBucketSampler, collate, MATHWRITING
 from m2t.vocab import Vocab
 from m2t.model import Im2Latex
 
+ENABLED = torch.cuda.is_available()
+
+HEURE = datetime.now()
+HEURE = HEURE.strftime("%Y%m%d_%H%M%S")
+
+ROOT = Path(__file__).resolve().parent.parent
+MODEL_DIR = ROOT / "models"
+
+if not MODEL_DIR.exists():
+    MODEL_DIR.mkdir()
 
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 
@@ -12,6 +26,7 @@ NUM_EPOCH = 1
 MAX_STEP = 300
 MAX_STEP_VAL = 30
 DISPLAYED_COMP = 4
+PERCENT_WARMUP = 5 / 100
 
 
 def loading_ALL():
@@ -23,7 +38,7 @@ def loading_ALL():
     return vocab, train, synth, voc_len, valid
 
 
-def train_one_epoch(optimizer, criterion, model, loader):
+def train_one_epoch(optimizer, criterion, model, loader, scheduler):
     total_loss = 0
     count = 0
 
@@ -39,21 +54,24 @@ def train_one_epoch(optimizer, criterion, model, loader):
 
         optimizer.zero_grad()
 
-        logits = model(images, widths, tgt_in)
-        loss = criterion(logits.flatten(0, 1), tgt_out.flatten(0, -1))
+        with torch.autocast(DEVICE, dtype=torch.bfloat16, enabled=ENABLED):
+            logits = model(images, widths, tgt_in)
+            loss = criterion(logits.flatten(0, 1), tgt_out.flatten(0, -1))
 
         loss.backward()
+        grad_norm = torch.nn.utils.clip_grad_norm_(model.parameters(), 1)
         optimizer.step()
+        scheduler.step()
 
         if step % 20 == 0:
-            print(f"step : {step}, loss : {loss.item()}")
+            print(f"step : {step}, loss : {loss.item()}, grad_norm : {grad_norm.item()}, learning rate : {scheduler.get_last_lr()[0]}")
 
         total_loss += loss.item()
         count += 1
 
     mean_loss = total_loss / count
 
-    return mean_loss
+    return mean_loss, count
 
 
 @torch.no_grad()
@@ -81,12 +99,14 @@ def evaluate(loader, model, vocab, criterion):
         evaluated_batch += 1
         nb_ligns += len(images)
 
-        logits = model(images, widths, tgt_in)
-        loss = criterion(logits.flatten(0, 1), tgt_out.flatten(0, -1))
+        with torch.autocast(DEVICE, dtype=torch.bfloat16, enabled=ENABLED):
+            logits = model(images, widths, tgt_in)
+            loss = criterion(logits.flatten(0, 1), tgt_out.flatten(0, -1))
+
+            greedy_decoded = model.greedy_decode(images, widths, Vocab.BOS, Vocab.EOS)
 
         cumulated_loss += loss.item()
 
-        greedy_decoded = model.greedy_decode(images, widths, Vocab.BOS, Vocab.EOS)
         out_greed = zip(greedy_decoded, tgt_out.tolist())
 
         for pred, tgt in out_greed:
@@ -132,11 +152,18 @@ def edit_distance(a, b):
 
 
 def main():
+    torch.manual_seed(42)
     vocab, train, synth, voc_len, valid = loading_ALL()
 
     train_dataset = LineDataset([train, synth], vocab)
     sampler = WidthBucketSampler(train_dataset.widths, max_width_sum=16384)
     loader = DataLoader(train_dataset, batch_sampler=sampler, collate_fn=collate, num_workers=4, persistent_workers=True, pin_memory=True)
+
+    total_step = min(MAX_STEP, len(loader)) * NUM_EPOCH
+
+    warmup = int(total_step * PERCENT_WARMUP)
+    if warmup < 1 or warmup > total_step - 1:
+        raise ValueError("warmup should be in range ]0,total_step[")
 
     val_dataset = LineDataset([valid], vocab)
     val_sampler = WidthBucketSampler(val_dataset.widths, max_width_sum=16384, shuffle=True, seed=42)
@@ -144,17 +171,44 @@ def main():
 
     model = Im2Latex(voc_len).to(DEVICE)
     optimizer = torch.optim.AdamW(model.parameters(), lr=3e-4, weight_decay=0.01)
-    criterion = torch.nn.CrossEntropyLoss(ignore_index=Vocab.PAD)
+    criterion_train = torch.nn.CrossEntropyLoss(ignore_index=Vocab.PAD, label_smoothing=0.1)
+    criterion_val = torch.nn.CrossEntropyLoss(ignore_index=Vocab.PAD)
+
+    def _scheduleRate(step):
+        if step < warmup:
+            return (step + 1) / warmup
+        else:
+            p = (step - warmup) / (total_step - warmup)
+            return 1/2 * (1 + math.cos(math.pi * p))
+
+    scheduler = torch.optim.lr_scheduler.LambdaLR(optimizer, _scheduleRate)
+
+    last_epoch = 0
+    global_step = 0
 
     for epoch in range(NUM_EPOCH):
         sampler.set_epoch(epoch)
-        mean_loss = train_one_epoch(optimizer, criterion, model, loader)
-        exact_match, mean_val_loss, TER, preds, gts = evaluate(val_loader, model, vocab, criterion)
+        mean_loss, count = train_one_epoch(optimizer, criterion_train, model, loader, scheduler)
+        exact_match, mean_val_loss, TER, preds, gts = evaluate(val_loader, model, vocab, criterion_val)
+
+        global_step += count
+        last_epoch = epoch + 1
 
         print(f"epoch : {epoch}, mean loss : {mean_loss}, exact match : {exact_match}, mean val_loss : {mean_val_loss}, TER : {TER}")
 
         for i in range(DISPLAYED_COMP):
             print(f"Predicted token : {preds[i]}, Ground truth token : {gts[i]}")
+
+    full_dic = {
+        "model": model.state_dict(),
+        "optimizer": optimizer.state_dict(),
+        "last_epoch": last_epoch,
+        "global_step": global_step,
+        "model_hyperparams":model.hyperparams,
+        "scheduler":scheduler.state_dict(),
+    }
+
+    torch.save(full_dic, MODEL_DIR / f"{NUM_EPOCH}_{HEURE}.pt")
 
 if __name__ == "__main__":
     main()

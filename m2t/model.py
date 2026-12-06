@@ -282,6 +282,16 @@ class Im2Latex(nn.Module):
         self.dropout = nn.Dropout(dropout)
         self.out = nn.Linear(d_model, vocab_size, bias=False)
         self.out.weight = self.embedding.weight
+        self.hyperparams = {
+            "d_model": d_model,
+            "n_heads": n_heads,
+            "n_enc_layers": n_enc_layers,
+            "n_dec_layers": n_dec_layers,
+            "d_ff": d_ff,
+            "dropout": dropout,
+            "max_len": max_len,
+            "vocab_size": vocab_size,
+        }
 
     def encode(self, images, widths):
         """images (B, 1, H, W) : encre ≈ 1, papier et padding = 0

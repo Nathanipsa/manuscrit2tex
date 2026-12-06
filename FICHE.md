@@ -173,11 +173,13 @@ La version retenue pour le pré-entraînement (affine, élastique, épaisseur, f
 
 ### Phase 4 : modèles
 - [x] Coder le modèle maison étape par étape : `docs/architecture.md`, squelette `m2t/`, tests `tests/test_model.py` (Nathan code, Claude relit). Étapes 1 et 2 le 22/11, 3 le 23/11, 4 et 5 le 26/11, 6 et 7 le 02/12 : les 7 étapes passent, dont le surapprentissage sur 4 exemples.
-- [ ] Boucle d'entraînement sur MathWriting (§11 de `docs/architecture.md`), codée par Nathan dans `m2t/train.py`, en 5 étapes : A surapprendre un batch, B époques sur tout le jeu, C validation (perte, CER, ExpRate), D warmup + cosinus, bf16, clipping, label smoothing, E checkpoints. A et B faites le 03/12, C le 06/12.
+- [ ] Boucle d'entraînement sur MathWriting (§11 de `docs/architecture.md`), codée par Nathan dans `m2t/train.py`, en 5 étapes : A surapprendre un batch, B époques sur tout le jeu, C validation (perte, CER, ExpRate), D warmup + cosinus, bf16, clipping, label smoothing, E checkpoints. A et B faites le 03/12, C et D le 06/12.
   - C (06/12) : `evaluate(loader, model, vocab, criterion)` rend ExpRate, perte de validation, TER, et les paires prédiction / référence (4 affichées). Validation sur 30 batchs tirés une fois (`shuffle=True, seed=42`) : `valid` (15 674 lignes) tient dans un seul paquet du sampler, donc les batchs pris sont un tirage uniforme des 238, sans biais de largeur, et le même à chaque époque.
   - **TER > 1 au premier essai (1,21), expliqué, code vérifié juste** : la distance d'une ligne est au plus `max(len(pred), len(ref))`, donc TER > 1 impose des prédictions plus longues que leur référence. Ce sont des boucles sans EOS jusqu'à `max_len=200` ; `greedy_decode` et `vocab.decode` coupent bien au premier EOS. Une seule ligne qui boucle fait décoder 200 pas à tout son batch, d'où une validation aussi longue que les 300 steps d'entraînement.
-  - Pistes retenues pour la suite : compter les prédictions qui atteignent `max_len` (indicateur que le modèle apprend à s'arrêter) ; borner `max_len` d'après les références du batch, ou ne décoder en glouton que toutes les N époques en gardant la perte de validation à chaque époque ; faire un `torch.save` en fin de run avant D, sinon chaque diagnostic coûte un réentraînement. Détail non bloquant : la perte de validation moyenne les batchs à poids égal alors qu'ils n'ont pas le même nombre de tokens.
-  - Bridages restés des essais : `MAX_STEP = 300`, `NUM_EPOCH = 1`, `MAX_STEP_VAL = 30`, à lever pour le vrai run.
+  - Pistes retenues pour la suite : compter les prédictions qui atteignent `max_len` (indicateur que le modèle apprend à s'arrêter) ; borner `max_len` d'après les références du batch, ou ne décoder en glouton que toutes les N époques en gardant la perte de validation à chaque époque ; Détail non bloquant : la perte de validation moyenne les batchs à poids égal alors qu'ils n'ont pas le même nombre de tokens.
+  - D (06/12), validée pièce par pièce sur l'essai de 300 steps à graine fixe (`torch.manual_seed(42)`) : label smoothing 0,1 à l'entraînement et critère sans lissage pour `evaluate` ; clipping à 1,0 avec la norme affichée (9,9 au step 0, puis 0,6 à 1,4) ; autocast bf16 autour du forward et de la perte (entraînement et `evaluate`, `enabled` seulement sous CUDA), mêmes pertes qu'en fp32 à 1 % près ; `LambdaLR` maison, warmup linéaire sur 5 % de T puis demi-cosinus, `math.cos` et non `np.cos` (un `numpy.float64` dans le lr fait échouer `torch.load` en `weights_only`, vérifié).
+  - Sauvegarde (06/12) : un `.pt` horodaté en fin de run dans `models/`, avec `state_dict` du modèle, de l'optimiseur et du scheduler, `last_epoch` (époques terminées), `global_step`, et `model.hyperparams` (rempli dans `Im2Latex.__init__`, pour reconstruire avec `Im2Latex(**...)`). Test de rechargement encore à faire. Reste pour E : sauvegarde pendant le run (dernier et meilleur), reprise.
+  - Bridages restés des essais : `MAX_STEP = 300`, `NUM_EPOCH = 1`, `MAX_STEP_VAL = 30`, à lever pour le vrai run. Budget du vrai run à trancher : 16384 ou 32768 px en bf16 (§9).
 - [ ] Augmentations `m2t/augment.py` (spécification §12 de `docs/architecture.md`, tests `tests/test_augment.py`, écrits sur le portable le 04/12). Nathan a commencé `affine` le 04/12 ; les autres transformations et `Augment` sont des squelettes.
 - [ ] Benchmarks zero-shot (section 7.3).
 - [ ] Affiner pix2tex sur mes données (avec ou sans pré-entraînement intermédiaire sur MathWriting).
@@ -196,6 +198,7 @@ La version retenue pour le pré-entraînement (affine, élastique, épaisseur, f
 
 | Date | Expérience | Modèle | Données | CER | ExpRate | Compil. % | Notes |
 |---|---|---|---|---|---|---|---|
+| 06/12 | Essai étape D complète (lissage, clipping, bf16, warmup 15 + cosinus), 300 batchs | Im2Latex maison, AdamW 3e-4 | MathWriting train + synthetic | TER 0,76 | 0 | | perte train moyenne 3,48, val 2,45 (sans lissage) ; plus haut qu'avec lr constant (3,33 / 2,35), normal sur 300 steps ; lr vérifié contre la formule |
 | 06/12 | Essai étape C, 300 batchs, validation 30 batchs tirés (seed 42) | Im2Latex maison, AdamW 3e-4 | MathWriting train + synthetic | TER 1,21 | 0 | | perte train moyenne 2,94, val 2,34 ; prédictions = a priori de langage (`\[ f(x) = ... \]` quelle que soit l'image), normal à 2,3 % d'époque ; TER > 1 dû aux boucles sans EOS (§8) |
 | 03/12 | Essai boucle, étape C, 300 batchs | Im2Latex maison, AdamW 3e-4 | MathWriting train + synthetic | | 0 | | perte train moyenne 2,92, val 2,06 (dropout coupé en éval, normal) |
 | 03/12 | Surapprentissage d'un batch (étape A) | Im2Latex maison | 12 lignes | | 9 à 12/12 en 300 steps selon la graine, 11-12/12 en 600 | | |
@@ -204,7 +207,11 @@ La version retenue pour le pré-entraînement (affine, élastique, épaisseur, f
 
 | Modèle | Hauteur ligne | Précision | Batch max | Échantillons/s (train) | ms/ligne (inférence) |
 |---|---|---|---|---|---|
-| | | | | | |
+| Im2Latex maison (06/12) | 96 | fp32 | budget 16384 px : pic 5,53 Go ; 32768 : OOM | 269 (157 ms/step) | |
+| Im2Latex maison (06/12) | 96 | bf16 | budget 16384 px : pic 3,50 Go | 430 (98 ms/step) | |
+| Im2Latex maison (06/12) | 96 | bf16 | budget 32768 px : pic 6,89 Go | 519 (187 ms/step) | |
+
+Mesure du 06/12 : 100 steps chronométrés après 10 de chauffe, mêmes batchs (sampler époque 0), step complet de `train.py` (label smoothing, clipping), `max_memory_allocated`. Le pic ne couvre que les 110 premiers batchs : les lignes à beaucoup de tokens peuvent le dépasser sur une époque entière. Époque complète (580 742 lignes) : environ 36 min en fp32 à 16384, 22 min en bf16 à 16384, 19 min en bf16 à 32768.
 
 **Chiffres du chargement (03/12, fixe)** : train + synthetic = 580 742 lignes gardées, 45 136 de plus de 1024 px écartées, 17 s de chargement, largeur moyenne 358 px. Batchs par époque : 26 242 (budget 8192 px), 12 958 (16384), 6 516 (32768). VRAM vue à 11,3 Go en fp32 à 16384, mais c'est la mémoire **réservée** : mesurer `max_memory_allocated` après l'étape D (bf16), et le débit au même moment.
 
