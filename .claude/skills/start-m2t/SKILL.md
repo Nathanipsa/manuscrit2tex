@@ -11,12 +11,13 @@ invoqué en début de session, souvent avant qu'il ait précisé sur quoi il veu
 Exécute les trois étapes dans l'ordre, puis rends le briefing. Ne pose aucune question
 avant d'avoir produit le briefing.
 
-Phase du projet (mise à jour le 04/12/2026) : le modèle maison (`m2t/model.py`) est codé,
+Phase du projet (mise à jour le 06/12/2026) : le modèle maison (`m2t/model.py`) est codé,
 les 7 étapes de `docs/architecture.md` passent leurs tests depuis le 02/12. On est en
 **phase 4 de la FICHE** : la boucle d'entraînement sur MathWriting dans `m2t/train.py`, en
 5 sous-étapes (A surapprendre un batch, B époques sur tout le jeu, C validation perte/CER/
 ExpRate, D warmup + cosinus, bf16, clipping, label smoothing, E checkpoints). A et B sont
-faites (03/12), C est presque finie (TER branché ; reste le biais du sous-ensemble de validation, voir FICHE §8). En parallèle,
+faites (03/12), C aussi (06/12, TER > 1 expliqué par des boucles sans EOS, voir FICHE §8) ;
+prochaine étape : un `torch.save` puis D. En parallèle,
 les augmentations `m2t/augment.py` (§12 de `docs/architecture.md`) : spécification et
 tests écrits le 04/12, Nathan a commencé `affine`. **Partage des postes** : les
 augmentations avancent sur le portable (à l'école), le modèle et l'entraînement sur le

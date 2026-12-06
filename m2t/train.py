@@ -11,6 +11,7 @@ DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 NUM_EPOCH = 1
 MAX_STEP = 300
 MAX_STEP_VAL = 30
+DISPLAYED_COMP = 4
 
 
 def loading_ALL():
@@ -21,9 +22,8 @@ def loading_ALL():
     valid = MATHWRITING / "valid.jsonl"
     return vocab, train, synth, voc_len, valid
 
-def train_one_epoch(optimizer, criterion, model,
-          loader
-          ):
+
+def train_one_epoch(optimizer, criterion, model, loader):
     total_loss = 0
     count = 0
 
@@ -55,6 +55,7 @@ def train_one_epoch(optimizer, criterion, model,
 
     return mean_loss
 
+
 @torch.no_grad()
 def evaluate(loader, model, vocab, criterion):
     egalites = 0
@@ -63,6 +64,8 @@ def evaluate(loader, model, vocab, criterion):
     distances = 0
     reference_lengths = 0
     nb_ligns = 0
+    preds = []
+    gts = []
 
     model.eval()
 
@@ -88,14 +91,14 @@ def evaluate(loader, model, vocab, criterion):
 
         for pred, tgt in out_greed:
             vocab_pred = vocab.decode(pred)
+            preds.append(vocab_pred)
             ground_truth_voc = vocab.decode(tgt)
+            gts.append(ground_truth_voc)
             if vocab_pred == ground_truth_voc:
                 egalites += 1
 
             distances += edit_distance(vocab_pred, ground_truth_voc)
             reference_lengths += len(ground_truth_voc)
-
-            
 
     TER = distances / reference_lengths
 
@@ -103,7 +106,8 @@ def evaluate(loader, model, vocab, criterion):
 
     mean_loss = cumulated_loss / evaluated_batch
 
-    return exact_match, mean_loss, TER
+    return exact_match, mean_loss, TER, preds, gts
+
 
 def edit_distance(a, b):
     D = [[0 for _ in range(len(b) + 1)] for _ in range(len(a) + 1)]
@@ -127,7 +131,6 @@ def edit_distance(a, b):
     return D[len(a)][len(b)]
 
 
-
 def main():
     vocab, train, synth, voc_len, valid = loading_ALL()
 
@@ -146,10 +149,12 @@ def main():
     for epoch in range(NUM_EPOCH):
         sampler.set_epoch(epoch)
         mean_loss = train_one_epoch(optimizer, criterion, model, loader)
-        exact_match, mean_val_loss, TER = evaluate(val_loader, model, vocab, criterion)
+        exact_match, mean_val_loss, TER, preds, gts = evaluate(val_loader, model, vocab, criterion)
 
         print(f"epoch : {epoch}, mean loss : {mean_loss}, exact match : {exact_match}, mean val_loss : {mean_val_loss}, TER : {TER}")
 
+        for i in range(DISPLAYED_COMP):
+            print(f"Predicted token : {preds[i]}, Ground truth token : {gts[i]}")
 
 if __name__ == "__main__":
     main()

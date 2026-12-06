@@ -167,17 +167,17 @@ La version retenue pour le pré-entraînement (affine, élastique, épaisseur, f
 
 ### Phase 3 : pré-entraînement
 - [x] Télécharger MathWriting et le rastériser (21/11, `scripts/rasterize_mathwriting.py`, notre propre rendu plutôt que le code officiel : lit le .tgz en flux, cibles = `label` brut passé dans notre normaliseur, 649 196 lignes de 96 px, 0 rejet). Licence CC BY-NC-SA : usage personnel OK. Vocabulaire train + synthetic : 321 tokens ; 7,2 % des images dépassent 1024 px de large.
-- [ ] Télécharger RIMES-2011-line (Hugging Face).
+- [ ] Télécharger RIMES-2011-line (Hugging Face). À mélanger avec MathWriting dans une 2e phase de pré-entraînement, avant l'affinage : MathWriting seul n'a que des formules centrées, le modèle y apprend que toute ligne commence par `\[` (voir §10, format des cibles). Mélange et non RIMES seul, pour ne pas oublier les formules.
 - [ ] Voir les conditions d'accès à HME100K.
 - [ ] Unifier tous les jeux dans le même format et la même normalisation LaTeX.
 
 ### Phase 4 : modèles
 - [x] Coder le modèle maison étape par étape : `docs/architecture.md`, squelette `m2t/`, tests `tests/test_model.py` (Nathan code, Claude relit). Étapes 1 et 2 le 22/11, 3 le 23/11, 4 et 5 le 26/11, 6 et 7 le 02/12 : les 7 étapes passent, dont le surapprentissage sur 4 exemples.
-- [ ] Boucle d'entraînement sur MathWriting (§11 de `docs/architecture.md`), codée par Nathan dans `m2t/train.py`, en 5 étapes : A surapprendre un batch, B époques sur tout le jeu, C validation (perte, CER, ExpRate), D warmup + cosinus, bf16, clipping, label smoothing, E checkpoints. A et B faites le 03/12, C en cours.
-  - État de C au 04/12 au soir (sur le fixe, **pas encore commité ni essayé**) : `evaluate(loader, model, vocab, criterion)` sous `@torch.no_grad()` rend ExpRate, perte de validation et TER (distance d'édition sur les tokens décodés par `vocab.decode`, divisée par la somme des longueurs de référence). `edit_distance` est juste (8 cas vérifiés : kitten/sitting = 3, rat/art = 2, listes de tokens…). L'affichage aléatoire des paires a été retiré.
-  - **Point de relecture ouvert** : `MAX_STEP_VAL = 30` avec `shuffle=False` ne mesure que les lignes les plus étroites, car le `WidthBucketSampler` trie alors tout le jeu par largeur (`m2t/data.py:134-137`). Mesuré : 30 batchs sur 238 = 4 312 lignes de `valid`, toutes ≤ 168 px, alors que la médiane est à 245 px et le maximum à 849 px. Pistes : valider sur les 238 batchs, ou sur un sous-ensemble tiré une fois avec une graine fixe.
-  - Puis : afficher les 2 ou 3 premières paires prédiction / référence du premier batch (les mêmes à chaque époque), essai court (`venv/bin/python -m m2t.train 2>&1 | tee train_<date>.log`), noter les chiffres au §9, commit de l'étape C. Détail non bloquant : la perte de validation moyenne les batchs à poids égal alors qu'ils n'ont pas le même nombre de tokens.
-  - Bridages restés des essais : `MAX_STEP = 300`, `NUM_EPOCH = 1`, à lever pour le vrai run.
+- [ ] Boucle d'entraînement sur MathWriting (§11 de `docs/architecture.md`), codée par Nathan dans `m2t/train.py`, en 5 étapes : A surapprendre un batch, B époques sur tout le jeu, C validation (perte, CER, ExpRate), D warmup + cosinus, bf16, clipping, label smoothing, E checkpoints. A et B faites le 03/12, C le 06/12.
+  - C (06/12) : `evaluate(loader, model, vocab, criterion)` rend ExpRate, perte de validation, TER, et les paires prédiction / référence (4 affichées). Validation sur 30 batchs tirés une fois (`shuffle=True, seed=42`) : `valid` (15 674 lignes) tient dans un seul paquet du sampler, donc les batchs pris sont un tirage uniforme des 238, sans biais de largeur, et le même à chaque époque.
+  - **TER > 1 au premier essai (1,21), expliqué, code vérifié juste** : la distance d'une ligne est au plus `max(len(pred), len(ref))`, donc TER > 1 impose des prédictions plus longues que leur référence. Ce sont des boucles sans EOS jusqu'à `max_len=200` ; `greedy_decode` et `vocab.decode` coupent bien au premier EOS. Une seule ligne qui boucle fait décoder 200 pas à tout son batch, d'où une validation aussi longue que les 300 steps d'entraînement.
+  - Pistes retenues pour la suite : compter les prédictions qui atteignent `max_len` (indicateur que le modèle apprend à s'arrêter) ; borner `max_len` d'après les références du batch, ou ne décoder en glouton que toutes les N époques en gardant la perte de validation à chaque époque ; faire un `torch.save` en fin de run avant D, sinon chaque diagnostic coûte un réentraînement. Détail non bloquant : la perte de validation moyenne les batchs à poids égal alors qu'ils n'ont pas le même nombre de tokens.
+  - Bridages restés des essais : `MAX_STEP = 300`, `NUM_EPOCH = 1`, `MAX_STEP_VAL = 30`, à lever pour le vrai run.
 - [ ] Augmentations `m2t/augment.py` (spécification §12 de `docs/architecture.md`, tests `tests/test_augment.py`, écrits sur le portable le 04/12). Nathan a commencé `affine` le 04/12 ; les autres transformations et `Augment` sont des squelettes.
 - [ ] Benchmarks zero-shot (section 7.3).
 - [ ] Affiner pix2tex sur mes données (avec ou sans pré-entraînement intermédiaire sur MathWriting).
@@ -196,6 +196,7 @@ La version retenue pour le pré-entraînement (affine, élastique, épaisseur, f
 
 | Date | Expérience | Modèle | Données | CER | ExpRate | Compil. % | Notes |
 |---|---|---|---|---|---|---|---|
+| 06/12 | Essai étape C, 300 batchs, validation 30 batchs tirés (seed 42) | Im2Latex maison, AdamW 3e-4 | MathWriting train + synthetic | TER 1,21 | 0 | | perte train moyenne 2,94, val 2,34 ; prédictions = a priori de langage (`\[ f(x) = ... \]` quelle que soit l'image), normal à 2,3 % d'époque ; TER > 1 dû aux boucles sans EOS (§8) |
 | 03/12 | Essai boucle, étape C, 300 batchs | Im2Latex maison, AdamW 3e-4 | MathWriting train + synthetic | | 0 | | perte train moyenne 2,92, val 2,06 (dropout coupé en éval, normal) |
 | 03/12 | Surapprentissage d'un batch (étape A) | Im2Latex maison | 12 lignes | | 9 à 12/12 en 300 steps selon la graine, 11-12/12 en 600 | | |
 
@@ -216,6 +217,8 @@ La version retenue pour le pré-entraînement (affine, élastique, épaisseur, f
 **Décidé le 20/11 :** modèle écrit par moi (encodeur + décodeur maison), mais partir d'une base générale est permis : jeux publics **et** poids pré-entraînés en point de départ ou en comparaison. pix2tex tourne dans un env séparé `venv-pix2tex/` (Python 3.14 seul sur la machine, ses dépendances sont anciennes). Notre code utilise `venv` → `cours ipsa/ciri/env` (torch 2.12+cu130, OpenCV 5.0).
 
 - ~~Usage final : scanner ou photo au téléphone ?~~ **Tranché le 20/11 : appli scanner du téléphone.** Ces applis recadrent, redressent et filtrent déjà la page : garder un réglage de filtre fixe (couleur ou N&B, toujours le même) pour la collecte et l'usage réel, et laisser les ArUco à l'intérieur des marges pour qu'un recadrage automatique ne les coupe pas.
+- ~~Retirer l'enveloppe `\[ \]` des cibles MathWriting ?~~ **Tranché le 06/12 : on la garde.** La cible est une ligne de `.tex` : texte nu, mixte avec `$...$`, formule centrée en `\[...\]`, comme dans les manifestes des lots. Le normaliseur en a besoin (`split_segments` lirait une étiquette sans délimiteur comme du texte, `scripts/rasterize_mathwriting.py:85`), et le premier token prédit porte le type de ligne, ce qui pourra servir à la classification de la phase 5. Le risque est le déséquilibre des données, traité en mélangeant RIMES (phase 3).
+- Les notes s'écrivent en maths ordinaires (barres de fraction, etc.), jamais en code LaTeX : les gabarits impriment la ligne rendue, la vérité terrain est dans `manifest.json`. Recopier le texte mot pour mot, sans abréviations personnelles ; si les vraies notes en utilisent beaucoup, prévoir un lot à part avec ses conventions.
 - Gabarit de sortie `.tex` : quel préambule et quels packages (`amsmath`, `amssymb`, `babel` en français…) ?
 - Faut-il gérer les schémas et figures sur les feuilles ? Probablement hors périmètre en v1 : on les détecte et on les remplace par un `% TODO figure`.
 - Licence non commerciale de MathWriting : OK pour un usage personnel, à revoir si le projet est diffusé.
