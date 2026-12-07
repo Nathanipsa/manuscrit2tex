@@ -81,15 +81,15 @@ sur disque fait foi.
 | entraînements, benchmarks | non | oui, lancés par Nathan |
 
 ```bash
-cd ~/manuscrit2tex && git fetch -q; git log --oneline -5 && git status --short && \
-  git log --oneline HEAD..@{u} && git stash list
+cd ~/manuscrit2tex && git log --oneline -5 && git status --short && git stash list
 grep -n NotImplementedError m2t/*.py
 grep -nE '^def |^class |^[A-Z_]+ *=' m2t/train.py
 venv/bin/python -m unittest tests.test_model 2>&1 | tail -3
 ```
 
-- Si `git fetch` échoue en SSH (`Permission denied (publickey)`), le signaler : Nathan doit
-  faire `! ssh-add`. `HEAD..@{u}` ne vaut alors que pour le dernier fetch réussi.
+- **Aucune commande git qui écrit ou touche le réseau** (fetch, pull, add, commit, push,
+  stash) : Nathan fait toute la partie git et a déjà fait son pull. Lecture locale seulement ;
+  pour les commits, lui donner les `git add` et le message.
 - Dans `train.py`, situer la sous-étape A à E d'après ce qui existe : une fonction de
   validation (C), un scheduler / `torch.autocast` / `clip_grad_norm_` / `label_smoothing` (D),
   `torch.save` (E). Noter les constantes de bridage (`MAX_STEP`, `NUM_EPOCH`) : un
