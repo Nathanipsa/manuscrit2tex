@@ -1,3 +1,4 @@
+import os
 from datetime import datetime
 from pathlib import Path
 import math
@@ -16,9 +17,6 @@ HEURE = HEURE.strftime("%Y%m%d_%H%M%S")
 
 ROOT = Path(__file__).resolve().parent.parent
 MODEL_DIR = ROOT / "models"
-
-if not MODEL_DIR.exists():
-    MODEL_DIR.mkdir()
 
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 
@@ -151,7 +149,15 @@ def edit_distance(a, b):
     return D[len(a)][len(b)]
 
 
+def save_checkpoint(dic, path):
+    torch.save(dic, f"{path}/last.pt.tmp")
+    os.replace(MODEL_DIR / f"{path}/last.pt.tmp", MODEL_DIR / f"{path}/last.pt")
+
+
 def main():
+    SAVE_DIR = MODEL_DIR / HEURE
+    Path.mkdir(SAVE_DIR, parents=True, exist_ok=True)
+
     torch.manual_seed(42)
     vocab, train, synth, voc_len, valid = loading_ALL()
 
@@ -185,6 +191,7 @@ def main():
 
     last_epoch = 0
     global_step = 0
+    best_loss = math.inf
 
     for epoch in range(NUM_EPOCH):
         sampler.set_epoch(epoch)
@@ -193,22 +200,26 @@ def main():
 
         global_step += count
         last_epoch = epoch + 1
+        best_loss = max(best_loss, mean_val_loss)
+
+        full_dic = {
+            "model": model.state_dict(),
+            "optimizer": optimizer.state_dict(),
+            "last_epoch": last_epoch,
+            "global_step": global_step,
+            "model_hyperparams": model.hyperparams,
+            "scheduler": scheduler.state_dict(),
+            "total_step": total_step,
+            "num_epoch": NUM_EPOCH,
+            "warmup": warmup,
+        }
+
+        save_checkpoint(full_dic, SAVE_DIR)
 
         print(f"epoch : {epoch}, mean loss : {mean_loss}, exact match : {exact_match}, mean val_loss : {mean_val_loss}, TER : {TER}")
 
         for i in range(DISPLAYED_COMP):
             print(f"Predicted token : {preds[i]}, Ground truth token : {gts[i]}")
-
-    full_dic = {
-        "model": model.state_dict(),
-        "optimizer": optimizer.state_dict(),
-        "last_epoch": last_epoch,
-        "global_step": global_step,
-        "model_hyperparams":model.hyperparams,
-        "scheduler":scheduler.state_dict(),
-    }
-
-    torch.save(full_dic, MODEL_DIR / f"{NUM_EPOCH}_{HEURE}.pt")
 
 if __name__ == "__main__":
     main()
