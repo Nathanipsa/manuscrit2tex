@@ -150,8 +150,8 @@ def edit_distance(a, b):
 
 
 def save_checkpoint(dic, path):
-    torch.save(dic, f"{path}/last.pt.tmp")
-    os.replace(MODEL_DIR / f"{path}/last.pt.tmp", MODEL_DIR / f"{path}/last.pt")
+    torch.save(dic, f"{path}.pt.tmp")
+    os.replace(MODEL_DIR / f"{path}.pt.tmp", MODEL_DIR / f"{path}.pt")
 
 
 def main():
@@ -200,7 +200,9 @@ def main():
 
         global_step += count
         last_epoch = epoch + 1
-        best_loss = max(best_loss, mean_val_loss)
+        is_best = min(best_loss, mean_val_loss) < best_loss
+
+        best_loss = min(best_loss, mean_val_loss)
 
         full_dic = {
             "model": model.state_dict(),
@@ -212,9 +214,14 @@ def main():
             "total_step": total_step,
             "num_epoch": NUM_EPOCH,
             "warmup": warmup,
+            "best_loss": best_loss,
         }
 
-        save_checkpoint(full_dic, SAVE_DIR)
+        if is_best:
+            save_checkpoint(full_dic, SAVE_DIR / "best")
+
+        save_checkpoint(full_dic, SAVE_DIR / "last")
+
 
         print(f"epoch : {epoch}, mean loss : {mean_loss}, exact match : {exact_match}, mean val_loss : {mean_val_loss}, TER : {TER}")
 
