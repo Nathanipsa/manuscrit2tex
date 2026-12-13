@@ -17,8 +17,8 @@ les 7 étapes de `docs/architecture.md` passent leurs tests depuis le 02/12. On 
 5 sous-étapes (A surapprendre un batch, B époques sur tout le jeu, C validation perte/CER/
 ExpRate, D warmup + cosinus, bf16, clipping, label smoothing, E checkpoints et reprise).
 Les cinq sont faites, et le premier vrai run est fini le 13/12 (10 époques, 67,3 % de
-lignes exactes sur 2310 lignes de validation, voir FICHE §8 et §9) ; prochaine étape :
-`evaluate.py`. En parallèle,
+lignes exactes sur 2310 lignes de validation, voir FICHE §8 et §9) ; étape en cours :
+`m2t/evaluate.py`, étape 1 sur 4 (FICHE §8, phase 1). En parallèle,
 les augmentations `m2t/augment.py` (§12 de `docs/architecture.md`) : spécification et
 tests écrits le 04/12, Nathan a commencé `affine`. **Partage des postes** : les
 augmentations avancent sur le portable (à l'école), le modèle et l'entraînement sur le
