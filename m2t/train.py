@@ -1,4 +1,5 @@
 import os
+from argparse import ArgumentParser
 from datetime import datetime
 from pathlib import Path
 import math
@@ -20,7 +21,7 @@ MODEL_DIR = ROOT / "models"
 
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 
-NUM_EPOCH = 1
+NUM_EPOCH = 2
 MAX_STEP = 300
 MAX_STEP_VAL = 30
 DISPLAYED_COMP = 4
@@ -155,8 +156,18 @@ def save_checkpoint(dic, path):
 
 
 def main():
-    SAVE_DIR = MODEL_DIR / HEURE
-    Path.mkdir(SAVE_DIR, parents=True, exist_ok=True)
+    p = ArgumentParser()
+    p.add_argument("--resume", type=Path, default=None)
+
+    args = p.parse_args()
+
+    if args.resume is not None:
+        ckpt = torch.load(args.resume, map_location=DEVICE)
+        SAVE_DIR = args.resume.resolve().parent
+
+    else:
+        SAVE_DIR = MODEL_DIR / HEURE
+        Path.mkdir(SAVE_DIR, parents=True, exist_ok=True)
 
     torch.manual_seed(42)
     vocab, train, synth, voc_len, valid = loading_ALL()
@@ -180,6 +191,9 @@ def main():
     criterion_train = torch.nn.CrossEntropyLoss(ignore_index=Vocab.PAD, label_smoothing=0.1)
     criterion_val = torch.nn.CrossEntropyLoss(ignore_index=Vocab.PAD)
 
+    if args.resume is not None:
+        model.load_state_dict(ckpt["model"])
+
     def _scheduleRate(step):
         if step < warmup:
             return (step + 1) / warmup
@@ -193,7 +207,19 @@ def main():
     global_step = 0
     best_loss = math.inf
 
-    for epoch in range(NUM_EPOCH):
+    if args.resume is not None:
+        optimizer.load_state_dict(ckpt["optimizer"])
+        scheduler.load_state_dict(ckpt["scheduler"])
+        last_epoch = ckpt["last_epoch"]
+        global_step = ckpt["global_step"]
+        best_loss = ckpt["best_loss"]
+        warmup = ckpt["warmup"]
+        total_step = ckpt["total_step"]
+        if ckpt["num_epoch"] != NUM_EPOCH:
+            raise ValueError("Saved max epoch must be equal to NUM_EPOCH, \n"
+                             f"Saved max epoch : {ckpt['num_epoch']}, NUM_EPOCH : {NUM_EPOCH} \n")
+
+    for epoch in range(last_epoch, NUM_EPOCH):
         sampler.set_epoch(epoch)
         mean_loss, count = train_one_epoch(optimizer, criterion_train, model, loader, scheduler)
         exact_match, mean_val_loss, TER, preds, gts = evaluate(val_loader, model, vocab, criterion_val)
