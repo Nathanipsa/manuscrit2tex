@@ -21,8 +21,8 @@ MODEL_DIR = ROOT / "models"
 
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 
-NUM_EPOCH = 2
-MAX_STEP = 300
+NUM_EPOCH = 10
+MAX_STEP = math.inf
 MAX_STEP_VAL = 30
 DISPLAYED_COMP = 4
 PERCENT_WARMUP = 5 / 100
@@ -37,7 +37,7 @@ def loading_ALL():
     return vocab, train, synth, voc_len, valid
 
 
-def train_one_epoch(optimizer, criterion, model, loader, scheduler):
+def train_one_epoch(optimizer, criterion, model, loader, scheduler, epoch):
     total_loss = 0
     count = 0
 
@@ -62,8 +62,8 @@ def train_one_epoch(optimizer, criterion, model, loader, scheduler):
         optimizer.step()
         scheduler.step()
 
-        if step % 20 == 0:
-            print(f"step : {step}, loss : {loss.item()}, grad_norm : {grad_norm.item()}, learning rate : {scheduler.get_last_lr()[0]}")
+        if step % 200 == 0:
+            print(f"epoch : {epoch}, step : {step}/{len(loader)}, loss : {loss.item()}, grad_norm : {grad_norm.item()}, learning rate : {scheduler.get_last_lr()[0]}")
 
         total_loss += loss.item()
         count += 1
@@ -221,7 +221,7 @@ def main():
 
     for epoch in range(last_epoch, NUM_EPOCH):
         sampler.set_epoch(epoch)
-        mean_loss, count = train_one_epoch(optimizer, criterion_train, model, loader, scheduler)
+        mean_loss, count = train_one_epoch(optimizer, criterion_train, model, loader, scheduler, epoch)
         exact_match, mean_val_loss, TER, preds, gts = evaluate(val_loader, model, vocab, criterion_val)
 
         global_step += count
