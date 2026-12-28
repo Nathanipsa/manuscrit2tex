@@ -167,7 +167,10 @@ La version retenue pour le pré-entraînement (affine, élastique, épaisseur, f
 
 ### Phase 2 : collecte
 - [ ] Imprimer et remplir un premier lot (~25 pages). **Prêts (20/11)** : `lot01` (rapport de stage : 110 texte, 97 mixtes, 11 formules) et `lot02` (4 rapports de maths dans `data/sources/` : 65 texte, 63 mixtes, 69 formules). Il reste ~320 formules inutilisées dans ces sources pour les lots suivants. Ajouté le 22/11 : `cours_ecg2.tex` (cours de maths ECG2 : 590 texte, 491 mixtes, 139 formules candidates).
-- [ ] Mettre de côté ~5 pages comme **jeu de test figé**, qu'on ne touche plus jamais.
+  - **En cours (27/12, portable)** : lot01 imprimé, p001 à p005 remplies, scannées (Adobe Scan, environ 320 dpi) et découpées : 40 lignes sur 40, cibles vérifiées. Scans d'origine dans `data/scans/lot01/pNNN.pdf`, découpes dans `data/lines/lot01/` : hors de git, donc **seulement sur le portable, à copier sur le fixe**. `gabarits.pdf` se refait avec `make_templates.py --rebuild-pdf --batch lot01`.
+  - Consignes d'écriture : commencer à 5 mm du bord gauche, ne pas oublier la ponctuation finale, feuille bien à plat, un seul scan par page. Une bavure se garde si la ligne reste lisible ; une ligne qui ne correspond plus à sa cible s'écarte.
+  - **Deux réglages à faire dans `scripts/crop_scans.py`, puis tout redécouper** (`crop_scans.py data/scans/lot01/*.pdf --debug`) : `INSET_MM` (`:32`, 1,2 mm) rogne le début des lignes collées au bord, surtout p003 cadres 2, 4 et 5 ; le seuil RANSAC (`:96`, 3 px = 0,25 mm) rejette de bons coins. Sur un scan de feuille mal aplatie, l'écart max passe de 4,09 mm à 0,63 mm avec un seuil de 12 px (1 mm), mais des traits de cadre restent dans les découpes : ce scan-là est à refaire.
+- [ ] Mettre de côté ~5 pages comme **jeu de test figé**, qu'on ne touche plus jamais. **Décidé le 28/12 : lot01, p021 à p025**, à écrire un autre jour que le reste. Ces pages ne servent ni à l'entraînement, ni à la validation, ni au choix des réglages.
 - [ ] Varier stylos, scanner et téléphone.
 
 ### Phase 3 : pré-entraînement
